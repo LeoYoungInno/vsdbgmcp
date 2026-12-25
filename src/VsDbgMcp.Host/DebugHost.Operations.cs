@@ -165,19 +165,19 @@ namespace VsDbgMcp.Host
             // Macro expansion belongs to the active native configuration. Unknown stays null.
             try
             {
-                var project = Projects().FirstOrDefault(p => p.Name == StartupProjectName());
-                if (project == null) return;
-                dynamic native = project.Object;
-                foreach (dynamic config in native.Configurations)
+                var project = StartupProject(out _);
+                var active = project?.ConfigurationManager?.ActiveConfiguration;
+                if (active == null) return;
+
+                var described = LaunchSettings.TryDescribe(project.Object, active.ConfigurationName, active.PlatformName);
+                if (described == null) return;
+
+                HostOperations.Store.Update(id, o =>
                 {
-                    if ((string)config.ConfigurationName != project.ConfigurationManager.ActiveConfiguration.ConfigurationName ||
-                        (string)config.Platform.Name != project.ConfigurationManager.ActiveConfiguration.PlatformName) continue;
-                    string command = config.Evaluate((string)config.DebugSettings.Command);
-                    string directory = config.Evaluate((string)config.DebugSettings.WorkingDirectory);
-                    string args = config.Evaluate((string)config.DebugSettings.CommandArguments);
-                    HostOperations.Store.Update(id, o => { o.Executable = command; o.WorkingDirectory = directory; o.Arguments = args; });
-                    break;
-                }
+                    o.Executable = described.Executable;
+                    o.WorkingDirectory = described.WorkingDirectory;
+                    if (described.Arguments != null) o.Arguments = described.Arguments;
+                });
             }
             catch (Exception) { /* Startup information depends on project type; do not guess. */ }
         }

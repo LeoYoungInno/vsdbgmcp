@@ -107,6 +107,7 @@
     <Compile Include="DebuggeeThread.cs" />
     <Compile Include="FrameReader.cs" />
     <Compile Include="InstanceDirectory.cs" />
+    <Compile Include="LaunchSettings.cs" />
     <Compile Include="NativeReader.cs" />
     <Compile Include="PipeServer.cs" />
     <Compile Include="SecurePipe.cs" />

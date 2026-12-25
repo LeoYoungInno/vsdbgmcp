@@ -982,35 +982,27 @@ namespace VsDbgMcp.Host
             ThreadHelper.ThrowIfNotOnUIThread();
             try
             {
-                if (!(_dte.Solution.SolutionBuild.StartupProjects is Array startups) || startups.Length == 0)
-                    return OpResult.Bad("No startup project.");
+                var project = StartupProject(out var missing);
+                if (project == null) return OpResult.Bad(missing);
 
-                var unique = startups.GetValue(0)?.ToString();
-                foreach (EnvDTE.Project project in Projects())
-                {
-                    if (!string.Equals(project.UniqueName, unique, StringComparison.OrdinalIgnoreCase)) continue;
+                var configuration = project.ConfigurationManager?.ActiveConfiguration;
+                if (configuration == null) return OpResult.Bad("No active configuration.");
 
-                    var configuration = project.ConfigurationManager?.ActiveConfiguration;
-                    if (configuration == null) return OpResult.Bad("No active configuration.");
-
-                    // C++ keeps debugger arguments on the VC configuration's DebugSettings.
-                    // Those configurations hang off the VCProject, not off the automation
-                    // Configuration, and the generic Properties collection does not expose
-                    // them at all. Reached by name because the VC project interop types are
-                    // not in the SDK package.
-                    if (SetNativeArguments(project, configuration, args)) return OpResult.Good(null);
-
-                    // Managed projects do expose it there, under a different name.
-                    var managed = Read(() =>
+                // C++ keeps debugger arguments per debugger flavor on the VCConfiguration's
+                // MSBuild rules (LocalDebuggerCommandArguments vs RemoteDebuggerCommandArguments),
+                // while VCDebugSettings.CommandArguments writes only the local one. Reached late
+                // bound because the VC project interop types are not in the SDK package.
+                var projectObject = Read<object>(() => project.Object, null, "the startup project object");
+                return LaunchSettings.ApplyArguments(
+                    projectObject,
+                    configuration.ConfigurationName,
+                    configuration.PlatformName,
+                    args,
+                    () => Read(() =>
                     {
                         configuration.Properties.Item("StartArguments").Value = args;
                         return true;
-                    }, false, "the managed debugger arguments");
-
-                    if (managed) return OpResult.Good(null);
-                    return OpResult.Bad("This project type does not expose debugger arguments.");
-                }
-                return OpResult.Bad("Startup project not found.");
+                    }, false, "the managed debugger arguments"));
             }
             catch (Exception ex)
             {
@@ -1018,32 +1010,27 @@ namespace VsDbgMcp.Host
             }
         }
 
-        /// <summary>
-        /// Late bound: the VC project interop types are not in the SDK package, so a
-        /// project that is not a C++ one fails here by name at runtime rather than
-        /// being ruled out at compile time. The caller falls back when this returns false.
-        /// </summary>
-        bool SetNativeArguments(EnvDTE.Project project, EnvDTE.Configuration configuration, string args)
+        EnvDTE.Project StartupProject(out string missing)
         {
             ThreadHelper.ThrowIfNotOnUIThread();
-            return Read(() =>
+            if (!(_dte.Solution.SolutionBuild.StartupProjects is Array startups) || startups.Length == 0)
             {
-                dynamic vcProject = project.Object;
-                if (vcProject == null) return false;
+                missing = "No startup project.";
+                return null;
+            }
 
-                foreach (dynamic vcConfiguration in vcProject.Configurations)
+            var wanted = startups.GetValue(0)?.ToString();
+            foreach (EnvDTE.Project project in Projects())
+            {
+                if (LaunchSettings.MatchesProject(wanted, project.UniqueName, project.Name))
                 {
-                    string name = Convert.ToString(vcConfiguration.ConfigurationName);
-                    string platform = Convert.ToString(vcConfiguration.Platform.Name);
-
-                    if (!string.Equals(name, configuration.ConfigurationName, StringComparison.OrdinalIgnoreCase)) continue;
-                    if (!string.Equals(platform, configuration.PlatformName, StringComparison.OrdinalIgnoreCase)) continue;
-
-                    vcConfiguration.DebugSettings.CommandArguments = args;
-                    return true;
+                    missing = null;
+                    return project;
                 }
-                return false;
-            }, false, "the native debugger arguments");
+            }
+
+            missing = "Startup project not found.";
+            return null;
         }
 
         IEnumerable<EnvDTE.Project> Projects()
